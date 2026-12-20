@@ -1,81 +1,191 @@
-﻿import React, { useState } from 'react';
-import { authApi, setAccessToken } from '../api';
+﻿import React, { useState } from "react";
+
+async function postAuthJson(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || data.message || `Request failed (${res.status})`);
+  }
+  return data;
+}
 
 export default function AuthGate({ onAuthenticated }) {
-  const [mode, setMode] = useState('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [tenantCode, setTenantCode] = useState('ACME_CORP');
-  const [token, setToken] = useState(() => new URLSearchParams(window.location.search).get('verify_token') || '');
-  const [msg, setMsg] = useState('');
-  const [devUrl, setDevUrl] = useState('');
-  const [err, setErr] = useState('');
+  const initialToken = new URLSearchParams(window.location.search).get("reset_token") || "";
+  const [mode, setMode] = useState(initialToken ? "reset" : "login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [tenantCode, setTenantCode] = useState("ACME_CORP");
+  const [resetToken, setResetToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const submit = async (e) => {
+  async function handleAuthSubmit(e) {
     e.preventDefault();
-    setErr('');
-    setMsg('');
+    setError("");
+    setStatus("");
     setLoading(true);
     try {
-      if (mode === 'signup') {
-        const res = await authApi.signup(email, password, tenantCode);
-        setMsg(res.message);
-        setDevUrl(res.dev_verify_url || '');
-        setMode('verify');
-      } else if (mode === 'verify') {
-        await authApi.verifyEmail(token);
-        setMsg('Email verified. Sign in to open JouleLite.');
-        setMode('login');
+      if (mode === "signup") {
+        const data = await postAuthJson("/auth/signup", {
+          email,
+          password,
+          tenant_code: tenantCode,
+        });
+        setStatus(data.message || "Verification email sent. Check Spam if using free SMTP.");
       } else {
-        const res = await authApi.login(email, password);
-        setAccessToken(res.access_token);
-        onAuthenticated(res);
+        const data = await postAuthJson("/auth/login", { email, password });
+        if (onAuthenticated) onAuthenticated(data);
       }
-    } catch (ex) {
-      setErr(ex.message);
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  async function handleForgotSubmit(e) {
+    e.preventDefault();
+    setError("");
+    setStatus("");
+    setLoading(true);
+    try {
+      const data = await postAuthJson("/auth/forgot-password", { email });
+      setStatus((data.message || "Reset link sent.") + " Check Spam if using free SMTP.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleResetSubmit(e) {
+    e.preventDefault();
+    setError("");
+    setStatus("");
+    setLoading(true);
+    try {
+      await postAuthJson("/auth/reset-password", {
+        token: resetToken,
+        new_password: newPassword,
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+      setResetToken("");
+      setNewPassword("");
+      setMode("login");
+      setStatus("Password updated. Sign in with your new password.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
-    <div style={{ maxWidth: 420, margin: '80px auto', padding: 28, border: '1px solid #d1d5db', borderRadius: 10 }}>
-      <h2 style={{ marginTop: 0 }}>JouleLite ERP Copilot</h2>
-      <p style={{ color: '#4b5563', fontSize: 14 }}>Sign in or verify your email before accessing the workspace.</p>
-
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <button type="button" onClick={() => setMode('login')}>Login</button>
-        <button type="button" onClick={() => setMode('signup')}>Sign Up</button>
-        <button type="button" onClick={() => setMode('verify')}>Verify Email</button>
+    <div className="mx-auto mt-16 max-w-md rounded-xl border border-slate-700 bg-slate-900 p-6 text-slate-100 shadow-xl">
+      <h2 className="text-lg font-semibold">JouleLite Access</h2>
+      <div className="mt-3 flex gap-3 text-xs">
+        <button type="button" onClick={() => setMode("login")} className="underline">Login</button>
+        <button type="button" onClick={() => setMode("signup")} className="underline">Sign up</button>
+        <button type="button" onClick={() => setMode("forgot")} className="underline">Forgot password</button>
+        <button type="button" onClick={() => setMode("reset")} className="underline">Reset token</button>
       </div>
 
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {mode !== 'verify' && (
-          <>
-            <input type="email" required placeholder="Work email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <input type="password" required minLength={10} placeholder="Password (10+ chars)" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </>
-        )}
-        {mode === 'signup' && (
-          <select value={tenantCode} onChange={(e) => setTenantCode(e.target.value)}>
-            <option value="ACME_CORP">ACME_CORP</option>
-            <option value="GLOBEX_IND">GLOBEX_IND</option>
-          </select>
-        )}
-        {mode === 'verify' && (
-          <input type="text" required placeholder="Verification token" value={token} onChange={(e) => setToken(e.target.value)} />
-        )}
-        <button type="submit" disabled={loading}>{loading ? 'Working...' : 'Continue'}</button>
-      </form>
-
-      {devUrl && (
-        <p style={{ fontSize: 12, wordBreak: 'break-all', marginTop: 10 }}>
-          Dev verify link: <a href={devUrl}>{devUrl}</a>
-        </p>
+      {(mode === "login" || mode === "signup") && (
+        <form onSubmit={handleAuthSubmit} className="mt-4 space-y-3 text-sm">
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Work email"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Password (8+ chars)"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+          />
+          {mode === "signup" && (
+            <input
+              type="text"
+              value={tenantCode}
+              onChange={(e) => setTenantCode(e.target.value)}
+              placeholder="Tenant code (e.g. ACME_CORP)"
+              className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+            />
+          )}
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+          >
+            {loading ? "Working..." : mode === "signup" ? "Create account" : "Sign in"}
+          </button>
+        </form>
       )}
-      {msg && <p style={{ color: '#065f46', marginTop: 10 }}>{msg}</p>}
-      {err && <p style={{ color: '#991b1b', marginTop: 10 }}>{err}</p>}
+
+      {mode === "forgot" && (
+        <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3 text-sm">
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Account email"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+          >
+            {loading ? "Sending..." : "Send reset link"}
+          </button>
+        </form>
+      )}
+
+      {mode === "reset" && (
+        <form onSubmit={handleResetSubmit} className="mt-4 space-y-3 text-sm">
+          <input
+            type="text"
+            required
+            value={resetToken}
+            onChange={(e) => setResetToken(e.target.value)}
+            placeholder="Reset token"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="New password (8+ chars)"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+          >
+            {loading ? "Updating..." : "Update password"}
+          </button>
+        </form>
+      )}
+
+      {status && <p className="mt-3 text-xs text-emerald-300">{status}</p>}
+      {error && <p className="mt-3 text-xs text-rose-400">{error}</p>}
     </div>
   );
 }

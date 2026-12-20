@@ -56,3 +56,6 @@ def ask(req: AskReq, request: Request, user: dict = Depends(get_current_user)):
     except Exception as exc:
         write_audit("copilot.ask", "error", user_id=user["sub"], tenant_code=req.tenant_code, ip=ip, user_agent=ua)
         raise HTTPException(status_code=400, detail=str(exc))
+
+from app.auth_reset import router as auth_reset_router
+app.include_router(auth_reset_router)
