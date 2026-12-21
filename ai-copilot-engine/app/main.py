@@ -42,6 +42,10 @@ def ask(req: AskReq, request: Request, user: dict = Depends(get_current_user)):
     ua = request.headers.get("user-agent")
     try:
         result = ask_erp_sql(req.question, req.tenant_code)
+        rag_context, rag_hits = format_rag_context(req.tenant_code, req.question, limit=4)
+        if isinstance(result, dict):
+            result["rag_context"] = rag_context
+            result["rag_citations"] = rag_hits
         sql_hash = hashlib.sha256(result["sql"].encode("utf-8")).hexdigest()[:16]
         write_audit(
             "copilot.ask",
@@ -59,3 +63,7 @@ def ask(req: AskReq, request: Request, user: dict = Depends(get_current_user)):
 
 from app.auth_reset import router as auth_reset_router
 app.include_router(auth_reset_router)
+
+from app.rag_routes import router as rag_router
+from app.rag_store import format_rag_context
+app.include_router(rag_router)

@@ -31,6 +31,7 @@ def _issue_reset_if_exists(conn, user, email, now):
 
 @router.post("/forgot-password", status_code=200)
 def forgot_password(req: ForgotPasswordRequest, request: Request):
+    _check_forgot_limits(request, req.email.strip().lower())
     email = req.email.strip().lower()
     now = int(time.time())
     with get_auth_conn() as conn:
@@ -42,7 +43,8 @@ def forgot_password(req: ForgotPasswordRequest, request: Request):
     return {"status": "reset_email_sent", "message": "If that account exists, a reset link has been sent."}
 
 @router.post("/reset-password", status_code=200)
-def reset_password(req: ResetPasswordRequest):
+def reset_password(req: ResetPasswordRequest, request: Request):
+    _check_reset_limits(request)
     now = int(time.time())
     token_hash = hash_token(req.token.strip())
     with get_auth_conn() as conn:
@@ -55,3 +57,14 @@ def reset_password(req: ResetPasswordRequest):
         conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (row["user_id"],))
         conn.commit()
     return {"status": "password_reset"}
+from app.rate_limit import enforce_rate_limit
+
+def _check_forgot_limits(request: Request, email: str) -> None:
+    ip = request.client.host if request.client else "unknown"
+    enforce_rate_limit(f"forgot:ip:{ip}", limit=10, window_sec=900)
+    enforce_rate_limit(f"forgot:email:{email}", limit=3, window_sec=900)
+
+def _check_reset_limits(request: Request) -> None:
+    ip = request.client.host if request.client else "unknown"
+    enforce_rate_limit(f"reset:ip:{ip}", limit=15, window_sec=900)
+

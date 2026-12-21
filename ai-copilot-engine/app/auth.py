@@ -6,6 +6,7 @@ from pydantic import BaseModel, EmailStr, Field
 from app.config import settings
 from app.db import get_auth_conn
 from app.mailer import send_verification_email
+from app.rate_limit import enforce_rate_limit
 from app.security import (
     check_rate_limit,
     hash_opaque_token,
@@ -140,6 +141,11 @@ def verify_email(req: VerifyReq, request: Request):
 
 @router.post("/login")
 def login(req: LoginReq, request: Request, response: Response):
+    ip = request.client.host if request.client else "unknown"
+    email_key = (req.email or "").strip().lower()
+    enforce_rate_limit(f"login:ip:{ip}", limit=20, window_sec=900)
+    if email_key:
+        enforce_rate_limit(f"login:email:{email_key}", limit=8, window_sec=900)
     _check_origin(request)
     ip = request.client.host if request.client else None
     ua = request.headers.get("user-agent")
